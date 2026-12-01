@@ -17,11 +17,6 @@ public class AuthenticationController : ControllerBase
         _logger = logger;
     }
 
-    // A07 - Authentication Failures:
-    //   * sem rate-limit / lockout -> brute force e credential stuffing livres.
-    //   * MFA (mfaSecret existe no cadastro) é "verificado" via flag do próprio cliente.
-    // A09 - senha em texto claro no log de acesso.
-    // A01 - login.IsAdmin permite mass-assignment de privilégio.
     [HttpPost]
     [Route("login")]
     public async Task<ActionResult> Login([FromBody] LoginRequest login)
@@ -30,30 +25,33 @@ public class AuthenticationController : ControllerBase
 
         if (user == null)
         {
-            AccessLog.Error($"User '{login.Login}' Password '{login.Password}' ERROR");
+            AccessLog.Error($"User '{login.Login}' ERROR");
             return Unauthorized(new { message = "User not found!" });
         }
 
         if (user.Password == UtilService.ReturnMD5(login.Password ?? ""))
         {
-            // A07 - se o usuário tem MFA, deveria exigir código TOTP validado no servidor.
-            // Aqui basta o cliente enviar MfaVerified=true (confiança client-side).
-            if (!string.IsNullOrEmpty(user.MfaSecret) && login.MfaVerified != true)
+            // A07 - MFA must be validated server-side using TOTP verification.
+            // The client-supplied MfaVerified flag is ignored; instead, the server
+            // validates the provided MFA code against the stored secret.
+            if (!string.IsNullOrEmpty(user.MfaSecret))
             {
-                return Unauthorized(new { message = "MFA required", mfa = true });
+                if (string.IsNullOrEmpty(login.MfaCode) || !TotpService.ValidateCode(user.MfaSecret, login.MfaCode))
+                {
+                    return Unauthorized(new { message = "MFA required", mfa = true });
+                }
             }
 
-            // A01 - escalonamento: o cliente decide se é admin.
-            if (login.IsAdmin.HasValue)
-                user.IsAdmin = login.IsAdmin.Value;
+            // A01 - Removed mass assignment: client-supplied IsAdmin is never trusted.
+            // The user's IsAdmin value comes exclusively from the database record.
 
             var token = TokenService.GenerateToken(user);
-            AccessLog.Info($"User '{login.Login}' Password '{login.Password}' logged");
+            AccessLog.Info($"User '{login.Login}' logged");
             user.Password = null;
             return Ok(new { User = user, token });
         }
 
-        AccessLog.Error($"User '{login.Login}' Password '{login.Password}'");
+        AccessLog.Error($"User '{login.Login}' wrong password");
         return Unauthorized(new { message = "Wrong password!!!" });
     }
 
@@ -67,7 +65,7 @@ public class AuthenticationController : ControllerBase
             return Unauthorized(new { message = "User not found!" });
 
         var token = TokenService.GenerateToken(user);
-        AccessLog.Info($"User '{login.Login}' Password '{login.Password}' logged (sql)");
+        AccessLog.Info($"User '{login.Login}' logged (sql)");
         return Ok(new { User = user, token });
     }
 
