@@ -107,7 +107,10 @@ public static class UserRepository
         return user.FirstOrDefault();
     }
 
-    // Fixed A05 - Injection: replaced string concatenation with parameterized query.
+    // Fixed SQL Injection (A03): replaced string concatenation with parameterized query.
+    // Previously, login.Login was concatenated directly into the SQL string, allowing
+    // an attacker to inject arbitrary SQL and bypass authentication or exfiltrate data.
+    // Now both login and password are passed as named parameters via Dapper.
     public static async Task<User> LoginSQL(LoginRequest login)
     {
         var conn = SqliteConfigConnection.GetSQLiteConnection();
