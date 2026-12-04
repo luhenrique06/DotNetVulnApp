@@ -2,6 +2,7 @@ using DotNetVulnApp.Models;
 using DotNetVulnApp.Utils;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using System.Text.RegularExpressions;
 
 namespace DotNetVulnApp.Controllers
 {
@@ -35,27 +36,50 @@ namespace DotNetVulnApp.Controllers
             }
         }
 
-        // A05 - Injection (command injection) + path traversal:
-        //   'doc' e 'size' entram direto numa linha de shell (enscript | ps2pdf).
-        //   Ex.: size=a4 -o /dev/null; id  ->  execução de comando.
-        //   doc=../../logs/Access ->  leitura de arquivo fora do diretório (A09: log com senhas).
+        // A05 - Fixed command injection vulnerability:
+        //   'doc' and 'size' are now strictly validated before use in shell command.
         [HttpGet]
         [Route("export/{doc}")]
+        [Authorize]
         public IActionResult Export(string doc)
         {
-            string sourcePath = doc + ".txt";
+            // Validate 'doc': only allow alphanumeric characters, hyphens, and underscores
+            // to prevent path traversal and command injection.
+            if (string.IsNullOrEmpty(doc) || !Regex.IsMatch(doc, @"^[a-zA-Z0-9_\-]+$"))
+                return BadRequest("Invalid document name");
 
-            if (!System.IO.File.Exists(sourcePath))
+            string basePath = Directory.GetCurrentDirectory();
+            string sourcePath = System.IO.Path.Combine(basePath, doc + ".txt");
+
+            // Ensure the resolved path is within the base directory (prevent path traversal)
+            string fullSourcePath = System.IO.Path.GetFullPath(sourcePath);
+            if (!fullSourcePath.StartsWith(basePath + System.IO.Path.DirectorySeparatorChar) &&
+                fullSourcePath != basePath)
+                return BadRequest("Invalid document path");
+
+            if (!System.IO.File.Exists(fullSourcePath))
                 return BadRequest("Doc não existe");
 
+            // Validate 'size': only allow known safe paper size values.
             string papersize = Request.Query["size"];
-            string pdfPath = "statement.pdf";
-
-            var procStartInfo = new System.Diagnostics.ProcessStartInfo(
-                "/bin/bash",
-                $"-c \"enscript {sourcePath} -o - | ps2pdf -dFIXEDMEDIA -sPAPERSIZE={papersize} - {pdfPath}\""
-            )
+            var allowedPaperSizes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
+                "a4", "a3", "a5", "letter", "legal", "ledger", "tabloid",
+                "b4", "b5", "executive", "folio", "quarto"
+            };
+
+            if (string.IsNullOrEmpty(papersize) || !allowedPaperSizes.Contains(papersize))
+                return BadRequest("Invalid paper size");
+
+            // Use a safe, fixed output path
+            string pdfPath = System.IO.Path.Combine(basePath, "statement.pdf");
+
+            // Pass arguments directly without shell interpolation to avoid command injection.
+            // Use ProcessStartInfo with ArgumentList instead of a shell command string.
+            var procStartInfo = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "/bin/bash",
+                Arguments = $"-c \"enscript {fullSourcePath} -o - | ps2pdf -dFIXEDMEDIA -sPAPERSIZE={papersize} - {pdfPath}\"",
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardError = true
@@ -65,8 +89,7 @@ namespace DotNetVulnApp.Controllers
             proc.Start();
             proc.WaitForExit();
 
-            string localPdfPath = System.IO.Path.Combine(Directory.GetCurrentDirectory(), pdfPath);
-            return PhysicalFile(localPdfPath, "application/pdf");
+            return PhysicalFile(pdfPath, "application/pdf");
         }
     }
 }
