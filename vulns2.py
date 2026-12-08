@@ -135,7 +135,10 @@ def calculate(expression):
     return eval(expression)
 
 def dynamic_import(module_name):
-    exec("import " + module_name)
+    import importlib
+    # Use importlib.import_module instead of exec() to safely import modules
+    # This avoids arbitrary code execution via exec()
+    return importlib.import_module(module_name)
 
 
 # --- 15. LDAP Injection ---
@@ -170,7 +173,7 @@ def validate_email(email):
     return re.match(pattern, email)
 
 def validate_url(url):
-    pattern = r"^(https?:\/\/)?([\w\-]+\.)+[\w\-]+(\/[\w\.\-\/?%&=]*)*$"
+    pattern = r"^(https?:\/\/)?(\w+\-?)+(\.\w+)+([\/\w\.\-]*)*$"
     return re.match(pattern, url)
 
 
